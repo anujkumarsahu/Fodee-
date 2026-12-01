@@ -1,0 +1,16 @@
+name: Nightly database backup
+# Dumps the production database every night and keeps it for 30 days as a private workflow artifact.
+# Add the repo secret DATABASE_URL (the Neon connection string). Run manually from the Actions tab any time.
+on:
+  schedule: [{ cron: "30 21 * * *" }]
+  workflow_dispatch:
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - run: pg_dump "$DATABASE_URL" --no-owner --format=custom --file "fodee-$(date +%F).dump"
+        env: { DATABASE_URL: "${{ secrets.DATABASE_URL }}" }
+      - run: ls -lh *.dump && test -s fodee-*.dump
+      - uses: actions/upload-artifact@v4
+        with: { name: fodee-db-backup, path: "*.dump", retention-days: 30 }

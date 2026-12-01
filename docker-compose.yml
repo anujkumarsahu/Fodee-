@@ -1,0 +1,49 @@
+# Fodee: PostgreSQL + Redis + Django API + Celery worker + Nginx (serves the React build and proxies /api).
+x-backend: &backend
+  build: ./backend
+  env_file: .env
+  environment:
+    POSTGRES_HOST: db
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+  volumes:
+    - media:/app/media
+    - static:/app/staticfiles
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fodee}
+      POSTGRES_USER: ${POSTGRES_USER:-fodee}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fodee}"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+  backend:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/v1/health/').status==200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+  worker:
+    <<: *backend
+    command: celery -A config worker -l info
+  web:
+    build: { context: ., dockerfile: frontend/Dockerfile, args: { VITE_ENABLE_SIMULATOR: "${VITE_ENABLE_SIMULATOR:-false}" } }
+    depends_on:
+      backend: { condition: service_healthy }
+    ports: ["${WEB_PORT:-8080}:80"]
+    volumes:
+      - media:/srv/media:ro
+      - static:/srv/static:ro
+
+volumes: { pgdata: {}, media: {}, static: {} }

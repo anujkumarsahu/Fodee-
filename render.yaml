@@ -1,0 +1,61 @@
+# Render Blueprint: deploys the Fodee API on the free plan. Database = Neon (set DATABASE_URL), web app = Netlify.
+services:
+  - type: web
+    name: fodee-api
+    runtime: python
+    plan: free
+    region: oregon            # closest to Phoenix; pick the same region family as your Neon project
+    rootDir: backend
+    buildCommand: pip install -r requirements/base.txt
+    startCommand: >-
+      sh -c "python manage.py migrate --noinput &&
+      python manage.py createcachetable &&
+      python manage.py seed_initial &&
+      python manage.py bootstrap_admin &&
+      if [ \"$SEED_DEMO\" = \"true\" ]; then python manage.py seed_demo; fi &&
+      gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 90"
+    healthCheckPath: /api/v1/ping/
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.production
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: MOCK_WEBHOOK_SECRET
+        generateValue: true
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: FODEE_US_PAYMENT_PROVIDER
+        value: mock
+      - key: FODEE_IN_PAYMENT_PROVIDER
+        value: mock
+      - key: DATABASE_URL          # paste the Neon connection string
+        sync: false
+      - key: ADMIN_EMAIL           # first Super Admin login
+        sync: false
+      - key: ADMIN_PASSWORD        # 10+ characters
+        sync: false
+      - key: DJANGO_ALLOWED_HOSTS  # e.g. fodee-api.onrender.com
+        sync: false
+      - key: FODEE_SERVE_MEDIA     # uploads live on Render's temporary disk (lost on restart); fine for demos
+        value: "true"
+      - key: FODEE_ENABLE_MOCK_SIMULATOR   # test gateway buttons; never use with real payments
+        value: "false"
+      - key: SEED_DEMO             # "true" once to load demo restaurants, then set back to "false"
+        value: "false"
+      - key: FODEE_PAYOUT_MODE
+        value: batch
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.console.EmailBackend

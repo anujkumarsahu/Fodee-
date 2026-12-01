@@ -1,0 +1,12 @@
+line-length = 130
+target-version = "py312"
+extend-exclude = ["migrations", ".venv"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "DJ"]
+ignore = ["E501", "B008", "DJ001", "DJ008", "UP042"]
+
+[lint.per-file-ignores]
+"config/settings/*.py" = ["F403", "F405"]
+"tests/*" = ["B011", "E701", "E702", "F811"]  # F811: pytest fixtures are re-used by name
+"apps/locations/management/commands/seed_demo.py" = ["E701", "E702"]
