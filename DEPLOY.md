@@ -46,7 +46,7 @@ git remote add origin https://github.com/<you>/fodee.git && git push -u origin m
 - Log in at `/login` with `ADMIN_EMAIL` / `ADMIN_PASSWORD`. The Super Admin sees `/admin`.
 - Demo restaurants, menus and discounts: in Render > fodee-api > Environment set `SEED_DEMO=true`, let it redeploy once, then set it back to `false`.
   Demo accounts share a public password, so **only do this on a private demo, and change or deactivate them in Admin > Users before sharing the link**.
-- Payments stay on the mock gateway by default. To enable a real provider, add its secret environment variables in Render, set `FRONTEND_URL` to the HTTPS Netlify/site URL, and set `FODEE_US_PAYMENT_PROVIDER=stripe` or `FODEE_IN_PAYMENT_PROVIDER=razorpay`, then redeploy (the startup seed applies those values to Phoenix/Ranchi). Register the provider webhook at `/api/v1/payments/webhooks/stripe/` or `/api/v1/payments/webhooks/razorpay/` and copy its signing secret to Render. Configure Stripe to send Checkout Session completion/failure and refund events; configure Razorpay for payment capture/failure and refund events. Razorpay cards, UPI/QR and net banking, and Stripe methods, depend on the merchant account's enabled methods. Test in provider sandbox mode before accepting live payments. The mock simulator is disabled in production, even if its environment variable is accidentally enabled.
+- Payments run on the built-in test gateway. The simulator buttons (enabled by `FODEE_ENABLE_MOCK_SIMULATOR` and `VITE_ENABLE_SIMULATOR`) let you complete a test payment. No real money moves.
 
 ## 5. Keep it awake (optional)
 Free Render sleeps after 15 minutes. Create a free monitor at uptimerobot.com: HTTP(s), URL `https://<your-render-address>/api/v1/ping/`, every 5 minutes.
@@ -96,3 +96,22 @@ Push to GitHub: Render and Netlify rebuild automatically. Migrations run on each
 2. **Shared rate limits.** Without `REDIS_URL` the counters live in the database table `fodee_cache` (created automatically at start by `createcachetable`), so they are correct even with several servers. With `REDIS_URL` they use Redis.
 3. **Permanent images.** Create a free Cloudflare R2 (or Backblaze B2 / Supabase) bucket and set `MEDIA_BUCKET_NAME`, `MEDIA_ENDPOINT_URL`, `MEDIA_ACCESS_KEY`, `MEDIA_SECRET_KEY`. Uploads then survive restarts.
 4. **Links:** `/forgot-password`, `/reset-password`, `/verify-email`; change password and resend confirmation are on the Profile page. Reset links last 1 hour and work once; changing a password signs the user out everywhere.
+
+---
+
+## SRS controls (v1.0, Dec 2026)
+
+Set these on Render when you go live: `FODEE_REFUND_APPROVAL_THRESHOLD` (for example `100`), `FODEE_REQUIRE_AGREEMENT=true`, optional `FODEE_BILL_TTL_HOURS` and `FODEE_MARKETING_MONTHLY_LIMIT`. Run `python manage.py migrate` (the Render start command already does).
+New screens: `/pay/<token>` (secure bill link), `/receipt/<payment id>`, Admin > Finance controls, Admin > Marketing requests, Restaurant > Free marketing, onboarding "Workflow" on Admin > Food joints.
+
+
+## Real payments (Stripe / Razorpay)
+See `docs/SETUP_GUIDE.md`. In production the mock simulator is always off (the `FODEE_ENABLE_MOCK_SIMULATOR` variable is ignored there), so
+a city left on the `mock` provider cannot confirm payments in a live deployment. Set the city's provider to `stripe` or `razorpay`, add the
+keys and webhook secrets as environment variables on Render, and register the two webhook URLs in the provider dashboards.
+Set `FRONTEND_URL` to your https Netlify address.
+
+## Late or lost webhooks, load and monitoring
+- **Self-healing payments.** If a provider's webhook is late, the customer's status screen asks the provider directly (at most once per 15 s per payment). For payments nobody is watching, call the reconcile job every minute: either `python manage.py reconcile_payments` (Render Cron Job) or an HTTP cron (cron-job.org, GitHub Actions) calling `POST https://<api>/api/v1/payments/reconcile/` with header `X-Cron-Secret: <FODEE_CRON_SECRET>`. It is safe to run repeatedly. Payments the provider never completes are released after 24 h (checkouts that never started after 30 min), so the bill can be paid again.
+- **Provider slowness.** Calls to Stripe and Razorpay time out after 3 s to connect / 10 s to read; a failed start keeps the payment attempt, and the customer's retry reuses it.
+- **Load test.** `bash scripts/load.sh` (needs PostgreSQL) runs the full pay-at-table journey through gunicorn and prints throughput and latency. Tune with `WORKERS`, `THREADS`, `USERS`, `SECONDS`. Rule of thumb: `workers = 2 x CPU cores + 1`.

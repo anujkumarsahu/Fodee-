@@ -16,11 +16,8 @@ export default function AdminStudents() {
     <div>
       <PageHeader title="Student verifications" />
       <DataTable rows={q.data ?? []} columns={[
-        { header: "Submitted", cell: (v) => formatDate(v.submitted_at) },
-        { header: "Applicant", cell: (v) => <div><p>{v.user_full_name}</p><p className="text-xs text-muted">{v.user_email}</p></div> },
-        { header: "School", cell: (v) => v.institution },
-        { header: "Method", cell: (v) => v.method.replace("_", " ") },
-        { header: "Proof", cell: (v) => v.method === "university_email" ? v.university_email || "—" : v.student_id_reference || "—" },
+        { header: "Submitted", cell: (v) => formatDate(v.submitted_at) }, { header: "School", cell: (v) => v.institution },
+        { header: "Method", cell: (v) => v.method.replace("_", " ") }, { header: "Email", cell: (v) => v.university_email || "—" },
         { header: "Status", cell: (v) => <Badge value={v.status} /> },
         { header: "", cell: (v) => v.status === "pending" ? <div className="flex gap-1"><Button variant="success" onClick={() => approve.mutate(v)}>Approve</Button><Button variant="outline" onClick={() => setRej({ v, reason: "" })}>Reject</Button></div> : null }]} />
       <Modal open={!!rej} title="Reject verification" onClose={() => setRej(null)}>

@@ -4,7 +4,6 @@ import { useAction } from "@/components/shared";
 import { Badge, Button, Card, Input, Loading, PageHeader, Select } from "@/components/ui";
 import { api, list } from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import { isStudentVerificationActive, isStudentVerificationExpired } from "@/lib/studentVerification";
 import type { StudentVerification as SV } from "@/types";
 
 export default function StudentVerification() {
@@ -17,16 +16,13 @@ export default function StudentVerification() {
     method, institution, university_email: method === "university_email" ? email : "", student_id_reference: method === "student_id" ? sid : "" } }),
     { success: "Submitted. We'll review it shortly.", invalidate: [["sv"]] });
   const pending = q.data?.some((v) => v.status === "pending");
-  const approved = q.data?.find((v) => isStudentVerificationActive(v));
-  const expired = !approved ? q.data?.find((v) => isStudentVerificationExpired(v)) : undefined;
+  const approved = q.data?.find((v) => v.status === "approved");
 
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <PageHeader title="Student verification" subtitle="Verified students unlock extra discounts at participating food joints." />
       {approved && <Card className="border-success/40 bg-success/5"><p className="font-semibold text-success-ink">You're a verified student 🎓</p><p className="text-sm text-muted">Valid until {approved.expires_at ? formatDate(approved.expires_at) : "—"}</p></Card>}
-      {expired && !pending && <Card className="border-warning/40 bg-warning/5"><p className="font-semibold">Your student verification has expired</p><p className="text-sm text-muted">Expired {expired.expires_at ? formatDate(expired.expires_at) : "—"}. Submit updated details to restore student discounts.</p></Card>}
-      {q.isError && <p role="alert" className="field-error">{q.error instanceof Error ? q.error.message : "Could not load verification status."}</p>}
-      {q.isSuccess && !approved && !pending && (
+      {!approved && !pending && (
         <Card>
           <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); submit.mutate(undefined); }}>
             <Select label="Method" value={method} onChange={(e) => setMethod(e.target.value)}>

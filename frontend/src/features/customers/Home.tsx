@@ -11,10 +11,11 @@ const CATEGORIES = [["restaurant", "Restaurants"], ["cafe", "Cafes"], ["bar", "B
 export default function Home() {
   const nav = useNavigate();
   const [q, setQ] = useState("");
-  const [city, setCity] = useState("phoenix");
+  const [picked, setCity] = useState("");
   const cities = useQuery({ queryKey: ["cities"], queryFn: () => api<City[]>("/locations/cities/") });
-  const offers = useQuery({ queryKey: ["offers", city], queryFn: () => api<Offer[]>(`/discounts/offers/?city=${city}`) });
-  const places = useQuery({ queryKey: ["restaurants", "home", city], queryFn: () => list<Restaurant>(`/restaurants/?branches__city__slug=${city}&ordering=name`) });
+  const city = picked || cities.data?.[0]?.slug || ""; // first active city from the server, not a hard-coded one
+  const offers = useQuery({ queryKey: ["offers", city], enabled: !!city, queryFn: () => api<Offer[]>(`/discounts/offers/?city=${city}`) });
+  const places = useQuery({ queryKey: ["restaurants", "home", city], enabled: !!city, queryFn: () => list<Restaurant>(`/restaurants/?branches__city__slug=${city}&ordering=name`) });
 
   const submit = (e: FormEvent) => { e.preventDefault(); nav(`/restaurants?city=${city}&search=${encodeURIComponent(q)}`); };
   const today = (offers.data ?? []).filter((o) => o.kind !== "student");
@@ -28,7 +29,7 @@ export default function Home() {
         <form onSubmit={submit} className="mt-6 flex max-w-2xl flex-col gap-2 sm:flex-row" role="search">
           <label className="sr-only" htmlFor="city">City</label>
           <select id="city" value={city} onChange={(e) => setCity(e.target.value)} className="input !w-auto text-ink">
-            {(cities.data ?? [{ slug: "phoenix", name: "Phoenix" } as City]).map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
+            {(cities.data ?? []).map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
           </select>
           <label className="sr-only" htmlFor="q">Search restaurants</label>
           <input id="q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search restaurants, cuisines…" className="input flex-1 text-ink" />

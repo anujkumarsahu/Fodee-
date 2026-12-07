@@ -3,6 +3,7 @@ from django.db import models
 from django.db.models.functions import Lower
 from django.utils.text import slugify
 
+from common.append_only import ImmutableMixin, forbid_delete
 from common.models import SoftDeleteModel, TimeStampedModel
 
 
@@ -19,6 +20,11 @@ class Restaurant(TimeStampedModel, SoftDeleteModel):
         APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"
         SUSPENDED = "suspended", "Suspended"
+        UNDER_REVIEW = "under_review", "Under review"
+        NEEDS_INFORMATION = "needs_information", "Needs information"
+        AGREEMENT_PENDING = "agreement_pending", "Agreement pending"
+        READY_FOR_TEST = "ready_for_test", "Ready for test"
+        CLOSED = "closed", "Closed / offboarded"
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="owned_restaurants")
     name = models.CharField(max_length=150)
@@ -29,7 +35,7 @@ class Restaurant(TimeStampedModel, SoftDeleteModel):
     cuisine = models.CharField(max_length=100, blank=True)
     contact_email = models.EmailField(blank=True)
     phone = models.CharField(max_length=32, blank=True)
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
     rejection_reason = models.CharField(max_length=255, blank=True)
 
     class Meta:
@@ -86,3 +92,34 @@ class RestaurantStaff(TimeStampedModel):
     class Meta:
         ordering = ["-id"]
         constraints = [models.UniqueConstraint(fields=["restaurant", "user"], name="uniq_restaurant_staff")]
+
+
+class RestaurantStatusEvent(ImmutableMixin, models.Model):
+    """Who moved a restaurant between onboarding states, when and why (SRS section 11)."""
+
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE, related_name="status_events")
+    from_status = models.CharField(max_length=20)
+    to_status = models.CharField(max_length=20)
+    reason = models.CharField(max_length=255, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+
+class RestaurantAgreement(ImmutableMixin, models.Model):
+    """The commercial agreement a restaurant accepted: version, who, when and the fee in force at that time."""
+
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE, related_name="agreements")
+    version = models.CharField(max_length=40)
+    accepted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    accepted_at = models.DateTimeField(auto_now_add=True)
+    terms_snapshot = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [models.UniqueConstraint(fields=["restaurant", "version"], name="uniq_agreement_version")]
+
+
+forbid_delete(RestaurantStatusEvent, RestaurantAgreement)

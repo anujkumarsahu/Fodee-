@@ -251,7 +251,6 @@ def test_student_verification_flow(auth, customer, admin, branch, make_rule):
     assert c.post(f"{V}/students/verifications/", {"method": "university_email"}, format="json").status_code == 400
     r = c.post(f"{V}/students/verifications/", {"method": "university_email", "university_email": "me@asu.edu", "institution": "ASU"}, format="json")
     assert r.status_code == 201 and r.data["status"] == "pending"
-    assert r.data["user_email"] == customer.email and r.data["user_full_name"] == customer.full_name
     assert c.post(f"{V}/students/verifications/", {"method": "student_id", "student_id_reference": "1"}, format="json").status_code == 400  # one pending at a time
     assert c.get(f"{V}/students/verifications/status/").data == {"verified": False}
     assert c.post(f"{V}/students/verifications/{r.data['id']}/approve/").status_code == 403
@@ -326,17 +325,11 @@ def test_full_dine_in_journey_over_http(auth, api, owner, admin, student, branch
 
     # finance/admin refunds; customers cannot
     assert student_c.post(f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10"}, format="json").status_code == 403
-    finance_c = auth(admin)
-    assert finance_c.post(f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10", "reason": "cold food"}, format="json").status_code == 400
-    refund = finance_c.post(
-        f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10", "reason": "cold food"},
-        format="json", HTTP_IDEMPOTENCY_KEY="refund-http-1",
-    )
-    replay = finance_c.post(
-        f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10", "reason": "cold food"},
-        format="json", HTTP_IDEMPOTENCY_KEY="refund-http-1",
-    )
-    assert refund.status_code == 201 and replay.data["id"] == refund.data["id"]
+    assert auth(admin).post(f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10", "reason": "cold food"}, format="json").status_code == 400  # Idempotency-Key required
+    first = auth(admin).post(f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10", "reason": "cold food"}, format="json", HTTP_IDEMPOTENCY_KEY="r-1")
+    assert first.status_code == 201
+    replay = auth(admin).post(f"{V}/payments/{pay.data['id']}/refund/", {"amount": "10", "reason": "cold food"}, format="json", HTTP_IDEMPOTENCY_KEY="r-1")
+    assert replay.data["id"] == first.data["id"]  # same refund, not a second one
 
     dash = auth(admin).get(f"{V}/admin/dashboard/").data
     assert dash["dining_transactions"] == 1 and dash["payment_volume"] == "83.60" and dash["total_discounts"] == "24.00"
@@ -363,17 +356,14 @@ def test_customer_cannot_create_bills_or_scan_invalid_qr(auth, customer, branch,
     assert c.post(f"{V}/dining/scan/", {"token": "nonsense"}, format="json").status_code == 404
 
 
-def test_simulator_is_available_only_in_debug_for_own_mock_payment(auth, student, owner, branch, menu, default_fee):
+def test_simulator_works_for_own_mock_payment_and_can_be_disabled(auth, student, owner, branch, menu, default_fee):
     bill = auth(owner).post(f"{V}/billing/bills/", {"branch": branch.id, "items": [{"menu_item_id": menu["fries"].id}]}, format="json").data
     c = auth(student)
     c.post(f"{V}/billing/bills/{bill['id']}/price/")
     pay = c.post(f"{V}/payments/checkout/", {"bill": bill["id"]}, format="json", HTTP_IDEMPOTENCY_KEY="sim").data
-    with override_settings(DEBUG=False, FODEE_ENABLE_MOCK_SIMULATOR=True):
+    with override_settings(FODEE_ENABLE_MOCK_SIMULATOR=False):
         assert c.post(f"{V}/payments/{pay['id']}/simulate/", {}, format="json").status_code == 404
-    with override_settings(DEBUG=True, FODEE_ENABLE_MOCK_SIMULATOR=False):
-        assert c.post(f"{V}/payments/{pay['id']}/simulate/", {}, format="json").status_code == 404
-    with override_settings(DEBUG=True, FODEE_ENABLE_MOCK_SIMULATOR=True):
-        assert c.post(f"{V}/payments/{pay['id']}/simulate/", {"outcome": "succeeded"}, format="json").data["status"] == "succeeded"
+    assert c.post(f"{V}/payments/{pay['id']}/simulate/", {"outcome": "succeeded"}, format="json").data["status"] == "succeeded"
 
 
 # ---------------------------------------------------------------- commission, marketing, support

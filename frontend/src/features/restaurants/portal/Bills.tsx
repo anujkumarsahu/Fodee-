@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { QRCodeSVG } from "qrcode.react";
+import { BillQr } from "@/components/BillQr";
 import { useAction } from "@/components/shared";
-import { Badge, Button, Card, DataTable, Input, Loading, Modal, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, DataTable, Input, Loading, PageHeader } from "@/components/ui";
 import { api, list } from "@/lib/api";
 import { formatDate, money } from "@/lib/format";
 import type { Bill, MenuItem } from "@/types";
@@ -14,11 +14,11 @@ export default function Bills() {
   const bid = m.branch?.id;
   const bills = useQuery({ queryKey: ["bills", bid], enabled: !!bid, queryFn: () => list<Bill>(`/billing/bills/?branch=${bid}&ordering=-created_at`) });
   const items = useQuery({ queryKey: ["items", bid], enabled: !!bid, queryFn: () => list<MenuItem>(`/menu/items/?category__branch=${bid}&is_available=true`) });
-  const [qty, setQty] = useState<Record<number, number>>({});
   const [qrBill, setQrBill] = useState<Bill | null>(null);
+  const [qty, setQty] = useState<Record<number, number>>({});
   const lines = Object.entries(qty).filter(([, n]) => n > 0).map(([id, n]) => ({ menu_item_id: Number(id), quantity: n }));
   const create = useAction(() => api<Bill>("/billing/bills/", { method: "POST", body: { branch: bid, items: lines } }),
-    { success: "Bill created. Show its QR code to the customer to pay.", invalidate: [["bills", bid]], onSuccess: (bill) => { setQty({}); setQrBill(bill); } });
+    { success: "Bill created. Share the bill number with the customer.", invalidate: [["bills", bid]], onSuccess: () => setQty({}) });
   const cancel = useAction((b: Bill) => api(`/billing/bills/${b.id}/cancel/`, { method: "POST" }), { success: "Bill cancelled", invalidate: [["bills", bid]] });
   if (m.isLoading) return <Loading />;
 
@@ -44,18 +44,10 @@ export default function Bills() {
         { header: "Subtotal", cell: (b) => money(b.subtotal, b.currency) },
         { header: "Total", cell: (b) => money(b.total_payable, b.currency) },
         { header: "Status", cell: (b) => <Badge value={b.status} /> },
-        { header: "Payment QR", cell: (b) => (b.status === "open" || b.status === "priced") ? <Button variant="outline" onClick={() => setQrBill(b)}>Show QR</Button> : null },
-        { header: "", cell: (b) => (b.status === "open" || b.status === "priced") ? <Button variant="outline" onClick={() => cancel.mutate(b)}>Cancel</Button> : null },
+        { header: "", cell: (b) => (b.status === "open" || b.status === "priced") ? (
+          <div className="flex gap-2"><Button variant="outline" onClick={() => setQrBill(b)}>Show QR</Button><Button variant="outline" onClick={() => cancel.mutate(b)}>Cancel</Button></div>) : null },
       ]} />
-      <Modal open={!!qrBill} title="Bill payment QR code" onClose={() => setQrBill(null)}>
-        {qrBill && <div className="space-y-4 text-center">
-          <p>Ask the customer to open <b>Pay your bill</b> in Fodee and scan this code.</p>
-          <div className="flex justify-center rounded-xl bg-white p-4">
-            <QRCodeSVG value={qrBill.bill_number} size={240} level="M" title={`Payment QR for ${qrBill.bill_number}`} />
-          </div>
-          <p className="font-semibold">{qrBill.bill_number}</p>
-        </div>}
-      </Modal>
+      <BillQr bill={qrBill} onClose={() => setQrBill(null)} />
     </div>
   );
 }

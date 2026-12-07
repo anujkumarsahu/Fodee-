@@ -5,15 +5,15 @@ export default {
   theme: {
     extend: {
       colors: {
-        brand: { DEFAULT: "#F26A3D", dark: "#D94F28", strong: "#B8400F", deep: "#8F3009" }, // DEFAULT = brand colour for decoration; strong/deep meet WCAG AA with white text
-        navy: "#172B4D",
+        brand: { DEFAULT: "#F97316", dark: "#C2410C", strong: "#B8400F", deep: "#8F3009" }, // SRS palette (orange #F97316, navy #172554, green #15803D, warm #FFF7ED); DEFAULT = decoration; strong/deep meet WCAG AA with white text
+        navy: "#172554",
         accent: "#FFC857",
-        success: { DEFAULT: "#16865B", ink: "#0F6B47" },
+        success: { DEFAULT: "#15803D", ink: "#166534" },
         danger: { DEFAULT: "#DC3545", ink: "#B02A37" },
         warning: { DEFAULT: "#E9A23B", ink: "#8A5A00" },
         info: "#2B64A8",
-        cream: "#FFFDF9",
-        ink: "#20242C",
+        cream: "#FFF7ED",
+        ink: "#1F2937",
         muted: "#566074",
         line: "#E5E7EB",
       },

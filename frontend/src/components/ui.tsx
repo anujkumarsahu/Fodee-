@@ -76,15 +76,13 @@ export const ErrorState = ({ error, retry }: { error: unknown; retry?: () => voi
 /* ---------- Modal & confirm (destructive actions always confirm) ---------- */
 export function Modal({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose; // always call the latest handler without re-running the focus effect
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCloseRef.current();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     document.addEventListener("keydown", onKey);
-    ref.current?.focus();
+    ref.current?.focus(); // only when the dialog opens; a parent re-render must not steal focus from the field being typed in
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
   if (!open) return null;

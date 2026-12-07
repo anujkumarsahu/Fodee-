@@ -37,7 +37,7 @@ export interface Offer {
 export interface BillItem { id: number; name: string; quantity: number; unit_price: string; line_total: string }
 export interface Bill {
   id: number; bill_number: string; branch: number; branch_name: string; restaurant_name: string;
-  status: "open" | "priced" | "paid" | "cancelled"; currency: string; subtotal: string; discount_total: string;
+  status: "open" | "priced" | "paid" | "cancelled" | "expired"; lifecycle?: string; share_path?: string; expires_at?: string; void_reason?: string; currency: string; subtotal: string; discount_total: string;
   discounted_subtotal: string; tax_rate_percent: string; tax_total: string; total_payable: string;
   items: BillItem[]; discounts: { rule_name: string; kind: string; amount: string; sequence: number }[];
   paid_at: string | null; created_at: string;
@@ -45,11 +45,7 @@ export interface Bill {
 export interface Payment {
   id: number; bill: number; bill_number: string; restaurant: string; provider: string; amount: string;
   currency: string; discount_total: string; status: string; refunded_amount: string; created_at: string;
-  checkout_url: string;
-  checkout_data: {
-    key?: string; order_id?: string; amount?: number; currency?: string; name?: string; description?: string;
-    prefill?: { name?: string; email?: string };
-  };
+  checkout_url?: string; checkout?: { sdk?: string; script_url: string; options: Record<string, unknown> };
 }
 export interface SettlementLine {
   id: number; restaurant_name: string; bill_number: string; entry_type: string; currency: string;
@@ -60,9 +56,9 @@ export interface SettlementBatch {
   status: string; payout_reference: string; created_at: string;
 }
 export interface StudentVerification {
-  id: number; user_email: string; user_full_name: string; method: string; institution: string;
-  university_email: string; student_id_reference: string; status: string; submitted_at: string;
-  rejection_reason: string; expires_at: string | null;
+  id: number; method: string; institution: string; university_email: string; status: string;
+  submitted_at: string; rejection_reason: string; expires_at: string | null;
+  student_id_reference?: string; applicant_name?: string; applicant_email?: string; is_active?: boolean;
 }
 export interface ServiceChargeRule {
   id: number; restaurant: number | null; percentage: string; fixed_amount: string; basis: string;

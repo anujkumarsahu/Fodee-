@@ -1,51 +1,18 @@
-import { useCallback, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { BillBreakdown, useAction } from "@/components/shared";
 import { Button, Card, Input, Modal, PageHeader } from "@/components/ui";
 import { QrScanner, canScanQr } from "@/components/QrScanner";
 import { api, newIdempotencyKey } from "@/lib/api";
+import { continueCheckout } from "@/lib/checkout";
 import type { Bill, Payment } from "@/types";
 
 interface ScanResult { restaurant: string; branch: { id: number; name: string }; table: string | null; open_bills: Bill[] }
 
-type RazorpayOptions = Payment["checkout_data"] & {
-  key: string;
-  order_id: string;
-  handler: () => void;
-  modal?: { ondismiss: () => void };
-}
-
-declare global {
-  interface Window {
-    Razorpay?: new (options: RazorpayOptions) => { open: () => void };
-  }
-}
-
-let razorpayScript: Promise<void> | null = null;
-
-function loadRazorpay(): Promise<void> {
-  if (window.Razorpay) return Promise.resolve();
-  if (!razorpayScript) {
-    const loading = new Promise<void>((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error("Could not load Razorpay checkout. Check your connection and try again."));
-      document.body.appendChild(script);
-    });
-    razorpayScript = loading.catch((error: unknown) => {
-      razorpayScript = null;
-      throw error;
-    });
-  }
-  const scriptPromise = razorpayScript;
-  if (!scriptPromise) throw new Error("Razorpay checkout did not initialize.");
-  return scriptPromise;
-}
-
 /** Flow: find bill (number or QR token) -> backend prices it -> pay. All money is calculated server-side. */
 export default function Dining() {
   const nav = useNavigate();
+  const [params] = useSearchParams();
   const [code, setCode] = useState("");
   const [bill, setBill] = useState<Bill | null>(null);
   const [scan, setScan] = useState<ScanResult | null>(null);
@@ -58,8 +25,13 @@ export default function Dining() {
 
   const lookup = async (raw: string) => {
     setError(""); setScan(null); setBill(null);
-    const v = raw.trim();
+    let v = raw.trim();
     try {
+      const link = v.match(/\/pay\/([A-Za-z0-9_-]+)\/?(?:[?#].*)?$/); // a scanned bill QR is a /pay/<token> link
+      if (link) {
+        const b = await api<Bill>(`/billing/shared/${encodeURIComponent(link[1])}/`);
+        v = b.bill_number;
+      }
       if (/^[A-Z]{2,5}-/i.test(v) || /^\d/.test(v)) {
         const b = await api<Bill>(`/billing/bills/lookup/?number=${encodeURIComponent(v)}`);
         setBill(b); if (b.status === "open") priceIt.mutate(b);
@@ -76,30 +48,13 @@ export default function Dining() {
     const p = await api<Payment>("/payments/checkout/", { method: "POST", body: { bill: b.id }, headers: { "Idempotency-Key": key } });
     return p;
   }, { onSuccess: async (p) => {
-    if (p.provider === "stripe") {
-      if (!p.checkout_url) { setError("Stripe checkout was not available. Please retry."); return; }
-      window.location.assign(p.checkout_url);
-      return;
-    }
-    if (p.provider === "razorpay") {
-      try {
-        await loadRazorpay();
-        if (!window.Razorpay || !p.checkout_data.key || !p.checkout_data.order_id) {
-          throw new Error("Razorpay checkout details are incomplete.");
-        }
-        new window.Razorpay({
-          ...p.checkout_data,
-          key: p.checkout_data.key,
-          order_id: p.checkout_data.order_id,
-          handler: () => nav(`/payment/success?payment=${p.id}`),
-        }).open();
-      } catch (err) { fail(err); }
-      return;
-    }
-    nav(`/payment/success?payment=${p.id}`);
+    const done = () => nav(`/payment/success?payment=${p.id}`);
+    try { if (!(await continueCheckout(p, done))) done(); } catch (e) { fail(e); done(); }
   } });
 
-  const payable = bill && (bill.status === "priced");
+  const fromLink = params.get("bill");
+  useEffect(() => { if (fromLink) { setCode(fromLink); void lookup(fromLink); } }, [fromLink]); // eslint-disable-line react-hooks/exhaustive-deps
+  const payable = bill && (bill.status === "priced" && bill.lifecycle !== "expired");
   return (
     <div className="mx-auto max-w-xl">
       <PageHeader title="Pay your bill" subtitle="Enter the bill number from your table or scan code, and Fodee applies your discounts." />
@@ -124,8 +79,8 @@ export default function Dining() {
       {bill && (
         <Card className="space-y-4">
           <BillBreakdown bill={bill} />
+          {bill.lifecycle === "expired" && <p role="alert" className="rounded-lg bg-warning/10 p-3 text-sm">This bill link has expired. Ask the restaurant to reissue it.</p>}
           {bill.status === "paid" && <p className="rounded-lg bg-success/10 p-3 text-sm text-success-ink">This bill is already paid.</p>}
-          {payable && <p className="text-sm text-muted">Secure checkout offers payment methods enabled for this location, such as cards, UPI or net banking.</p>}
           {payable && <Button className="w-full" loading={pay.isPending} onClick={() => pay.mutate(bill)}>Pay now</Button>}
           {payable && <button className="w-full text-sm text-muted underline" onClick={() => setKey(newIdempotencyKey())}>Start over with a fresh payment attempt</button>}
         </Card>

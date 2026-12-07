@@ -13,16 +13,22 @@ from .models import StudentVerification, is_verified_student
 
 
 class StudentVerificationSerializer(serializers.ModelSerializer):
-    user_email = serializers.EmailField(source="user.email", read_only=True)
-    user_full_name = serializers.CharField(source="user.full_name", read_only=True)
+    # Reviewers need to see who applied. Only platform admins can list other people's records (see get_queryset).
+    applicant_name = serializers.CharField(source="user.full_name", read_only=True)
+    applicant_email = serializers.EmailField(source="user.email", read_only=True)
+    is_active = serializers.SerializerMethodField()
+
+    def get_is_active(self, obj):  # approved AND not expired
+        return obj.status == StudentVerification.Status.APPROVED and (obj.expires_at is None or obj.expires_at > timezone.now())
 
     class Meta:
         model = StudentVerification
         fields = [
-            "id", "user_email", "user_full_name", "method", "institution", "university_email",
-            "student_id_reference", "status", "submitted_at", "reviewed_at", "expires_at", "rejection_reason",
+            "id", "method", "institution", "university_email", "student_id_reference", "status",
+            "submitted_at", "reviewed_at", "expires_at", "rejection_reason",
+            "applicant_name", "applicant_email", "is_active",
         ]
-        read_only_fields = ["id", "status", "submitted_at", "reviewed_at", "expires_at", "rejection_reason"]
+        read_only_fields = ["id", "applicant_name", "applicant_email", "is_active", "status", "submitted_at", "reviewed_at", "expires_at", "rejection_reason"]
 
     def validate(self, attrs):
         method = attrs.get("method")
@@ -45,12 +51,12 @@ class StudentVerificationViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
 
     serializer_class = StudentVerificationSerializer
     permission_classes = [IsAuthenticated]
-    queryset = StudentVerification.objects.select_related("user")
+    queryset = StudentVerification.objects.all()
     filterset_fields = ["status"]
     action_throttle_scopes = {"create": "sensitive"}
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = super().get_queryset().select_related("user")
         if self.request.user.role in PLATFORM_ADMIN_ROLES:
             return qs
         return qs.filter(user=self.request.user)
@@ -58,6 +64,8 @@ class StudentVerificationViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
     def perform_create(self, serializer):
         if StudentVerification.objects.filter(user=self.request.user, status="pending").exists():
             raise DomainError("You already have a verification waiting for review.", "already_pending")
+        if is_verified_student(self.request.user):
+            raise DomainError("Your student verification is still active. You can reapply after it expires.", "already_verified")
         serializer.save(user=self.request.user)
 
     @action(detail=False, methods=["get"])

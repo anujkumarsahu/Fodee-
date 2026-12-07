@@ -1,5 +1,5 @@
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import F, Q
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -8,11 +8,11 @@ from rest_framework.response import Response
 from apps.notifications.services import notify
 from apps.system.models import AuditLog, Role, User
 from common.exceptions import DomainError
-from common.permissions import IsPlatformAdmin, is_platform_admin
+from common.permissions import PLATFORM_ADMIN_ROLES, IsPlatformAdmin, is_platform_admin
 from common.scoping import RestaurantScopedViewSet, assert_can_manage_restaurant, is_restaurant_side
 from common.validation import UniqueNameMixin
 
-from .models import Restaurant, RestaurantBranch, RestaurantStaff
+from .models import Restaurant, RestaurantAgreement, RestaurantBranch, RestaurantStaff, RestaurantStatusEvent
 
 
 class BranchSerializer(UniqueNameMixin, serializers.ModelSerializer):
@@ -45,12 +45,13 @@ class RestaurantSerializer(UniqueNameMixin, serializers.ModelSerializer):
 
     branches = serializers.SerializerMethodField()
     owner_email = serializers.EmailField(write_only=True, required=False)
+    owner_id = serializers.PrimaryKeyRelatedField(source="owner_account", queryset=User.objects.filter(is_active=True), write_only=True, required=False)
 
     class Meta:
         model = Restaurant
         fields = [
             "id", "name", "legal_name", "slug", "description", "category", "cuisine", "contact_email",
-            "phone", "status", "rejection_reason", "owner", "owner_email", "branches",
+            "phone", "status", "rejection_reason", "owner", "owner_email", "owner_id", "branches",
         ]
         read_only_fields = ["slug", "status", "rejection_reason", "owner"]
 
@@ -64,10 +65,15 @@ class RestaurantSerializer(UniqueNameMixin, serializers.ModelSerializer):
     def create(self, data):
         request = self.context["request"]
         owner_email = data.pop("owner_email", None)
+        selected = data.pop("owner_account", None)
         if is_platform_admin(request.user):
+            if selected is not None:
+                if selected.role in PLATFORM_ADMIN_ROLES:
+                    raise serializers.ValidationError({"owner_id": "Fodee administrators cannot be restaurant owners."})
+                owner_email = selected.email  # derived from the chosen account, never typed twice
             if not owner_email:
-                raise serializers.ValidationError({"owner_email": "Admins must supply the owner's email."})
-            owner = User.objects.filter(email__iexact=owner_email).first()
+                raise serializers.ValidationError({"owner_id": "Select the owner's account."})
+            owner = selected or User.objects.filter(email__iexact=owner_email).first()
             if owner is None:
                 owner = User.objects.create_user(owner_email, password=None, full_name=data["name"], role=Role.RESTAURANT_OWNER)
                 owner.set_unusable_password()
@@ -105,7 +111,7 @@ class RestaurantViewSet(RestaurantScopedViewSet):
     def get_permissions(self):
         if self.action == "create":
             return [IsAuthenticated()]
-        if self.action == "destroy" or self.action in ("approve", "reject", "suspend", "reactivate"):
+        if self.action == "destroy" or self.action in ("approve", "reject", "suspend", "reactivate", "transition"):
             return [IsPlatformAdmin()]
         return super().get_permissions()
 
@@ -121,35 +127,80 @@ class RestaurantViewSet(RestaurantScopedViewSet):
         instance.soft_delete()
         AuditLog.record(self.request.user, "restaurant.deleted", instance)
 
-    def _transition(self, request, to_status, allowed_from, reason=""):
+    # Allowed onboarding moves (SRS section 11). Approving needs the agreement when FODEE_REQUIRE_AGREEMENT is on.
+    FLOW = {
+        "pending": {"under_review", "approved", "rejected", "needs_information"},
+        "under_review": {"needs_information", "agreement_pending", "approved", "rejected"},
+        "needs_information": {"pending", "under_review", "rejected"},
+        "agreement_pending": {"ready_for_test", "approved", "rejected", "needs_information"},
+        "ready_for_test": {"approved", "needs_information", "rejected"},
+        "rejected": {"pending", "approved"},
+        "approved": {"suspended", "closed"},
+        "suspended": {"approved", "closed"},
+        "closed": set(),
+    }
+
+    def _transition(self, request, to_status, reason=""):
         r = self.get_object()
-        if r.status not in allowed_from:
+        allowed = self.FLOW.get(r.status, set())
+        if to_status not in allowed:
             raise DomainError(f"Cannot move a {r.status} restaurant to {to_status}.", "bad_transition")
+        if to_status in ("rejected", "needs_information", "closed") and not reason.strip():
+            raise DomainError("A reason is required.", "reason_required")
+        if to_status == "approved" and settings.FODEE_REQUIRE_AGREEMENT and not r.agreements.exists():
+            raise DomainError("The restaurant must accept the Fodee agreement first.", "agreement_required")
         old, r.status = r.status, to_status
         r.rejection_reason = reason[:255]
         r.save(update_fields=["status", "rejection_reason", "updated_at"])
+        RestaurantStatusEvent.objects.create(restaurant=r, from_status=old, to_status=to_status, reason=reason[:255], actor=request.user)
         AuditLog.record(request.user, f"restaurant.{to_status}", r, {"from": old, "reason": reason})
-        notify(r.owner, f"{r.name} is now {to_status}", reason or f"Your food joint status changed from {old} to {to_status}.")
+        notify(r.owner, f"{r.name} is now {to_status.replace('_', ' ')}", reason or f"Your food joint status changed from {old} to {to_status}.")
         return Response(self.get_serializer(r).data)
 
     @action(detail=True, methods=["post"])
     def approve(self, request, slug=None):
-        return self._transition(request, "approved", {"pending", "rejected"})
+        return self._transition(request, "approved")
 
     @action(detail=True, methods=["post"])
     def reject(self, request, slug=None):
-        reason = (request.data.get("reason") or "").strip()
-        if not reason:
-            raise DomainError("A rejection reason is required.", "reason_required")
-        return self._transition(request, "rejected", {"pending"}, reason)
+        return self._transition(request, "rejected", reason=(request.data.get("reason") or "").strip())
 
     @action(detail=True, methods=["post"])
     def suspend(self, request, slug=None):
-        return self._transition(request, "suspended", {"approved"}, (request.data.get("reason") or ""))
+        return self._transition(request, "suspended", reason=(request.data.get("reason") or ""))
 
     @action(detail=True, methods=["post"])
     def reactivate(self, request, slug=None):
-        return self._transition(request, "approved", {"suspended"})
+        return self._transition(request, "approved")
+
+    @action(detail=True, methods=["post"])
+    def transition(self, request, slug=None):
+        """Move through the onboarding workflow: under_review, needs_information, agreement_pending, ready_for_test, closed..."""
+        to = request.data.get("to")
+        if to not in Restaurant.Status.values:
+            raise DomainError("Unknown status.", "bad_status")
+        return self._transition(request, to, reason=(request.data.get("reason") or "").strip())
+
+    @action(detail=True, methods=["get"], permission_classes=[IsAuthenticated])
+    def history(self, request, slug=None):
+        r = self.get_object()
+        return Response([{"from": e.from_status, "to": e.to_status, "reason": e.reason, "by": getattr(e.actor, "email", None), "at": e.created_at} for e in r.status_events.select_related("actor")])
+
+    @action(detail=True, methods=["post", "get"], url_path="agreement", permission_classes=[IsAuthenticated])
+    def agreement(self, request, slug=None):
+        """Owner accepts the current agreement version; the fee in force is stored with the acceptance."""
+        from apps.settlements.models import ServiceChargeRule
+        r = self.get_object()
+        if request.method == "GET":
+            return Response({"current_version": settings.FODEE_AGREEMENT_VERSION, "accepted": [{"version": a.version, "accepted_at": a.accepted_at, "by": getattr(a.accepted_by, "email", None)} for a in r.agreements.all()]})
+        if r.owner_id != request.user.id:
+            raise DomainError("Only the restaurant owner can accept the agreement.", "forbidden")
+        rule = ServiceChargeRule.objects.filter(is_active=True).filter(Q(restaurant=r) | Q(restaurant__isnull=True)).order_by(F("restaurant_id").asc(nulls_last=True)).first()
+        terms = {"percentage": str(rule.percentage), "basis": rule.basis, "currency": rule.currency} if rule else {}
+        ag, created = RestaurantAgreement.objects.get_or_create(restaurant=r, version=settings.FODEE_AGREEMENT_VERSION, defaults={"accepted_by": request.user, "terms_snapshot": terms})
+        if created:
+            AuditLog.record(request.user, "restaurant.agreement_accepted", r, {"version": ag.version, "terms": terms})
+        return Response({"version": ag.version, "accepted_at": ag.accepted_at, "terms": ag.terms_snapshot}, status=201 if created else 200)
 
 
 class BranchViewSet(RestaurantScopedViewSet):

@@ -33,6 +33,10 @@ class QRCode(TimeStampedModel):
 
     class Meta:
         ordering = ["-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["branch", "table"], condition=models.Q(is_active=True, table__isnull=False), name="one_active_qr_per_table"),
+            models.UniqueConstraint(fields=["branch"], condition=models.Q(is_active=True, table__isnull=True), name="one_active_branch_qr"),
+        ]
 
 
 class DiningSession(TimeStampedModel):
@@ -43,3 +47,6 @@ class DiningSession(TimeStampedModel):
     qr_code = models.ForeignKey(QRCode, on_delete=models.PROTECT, related_name="sessions")
     customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dining_sessions")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["qr_code", "customer"], condition=models.Q(status="active"), name="one_active_session_per_qr_customer")]

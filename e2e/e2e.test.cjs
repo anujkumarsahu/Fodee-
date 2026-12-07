@@ -136,3 +136,56 @@ for (const path of ["/", "/restaurants", "/offers", "/login", "/restaurants/dese
     await ctx.close();
   });
 }
+
+test("registering the same email twice is refused with a clear message", async () => {
+  const email = `dup${Date.now()}@example.com`;
+  for (let i = 0; i < 2; i++) {
+    const { ctx, page } = await newPage();
+    await page.goto(BASE + "/register");
+    await page.fill('input[autocomplete=name]', "Dup Person");
+    await page.fill("input[type=email]", email);
+    await page.selectOption("select", "phoenix");
+    await page.locator("input[type=password]").nth(0).fill("Str0ng-Pass-123");
+    await page.locator("input[type=password]").nth(1).fill("Str0ng-Pass-123");
+    await page.locator("input[type=checkbox]").first().check();
+    await page.click("button[type=submit]");
+    if (i === 0) await page.getByRole("button", { name: "Log out" }).waitFor();
+    else { await page.getByRole("alert").first().waitFor(); assert.equal(await page.getByRole("button", { name: "Log out" }).count(), 0); }
+    await ctx.close();
+  }
+});
+
+test("double-clicking Create bill makes one bill, and the QR opens", async () => {
+  const { ctx, page } = await newPage();
+  await login(page, "owner1@demo.fodee");
+  await page.goto(BASE + "/restaurant/bills");
+  await page.locator("input[type=number]").first().fill("3");
+  const before = await page.getByRole("row").count();
+  await page.getByRole("button", { name: "Create bill" }).dblclick();
+  await page.getByText("Bill created").first().waitFor();
+  await page.waitForTimeout(800);
+  const added = (await page.getByRole("row").count()) - before;
+  assert.ok(added <= 1, `double click added ${added} bills`);
+  await page.getByRole("button", { name: "Show QR" }).first().click();
+  await page.getByRole("img", { name: /QR code for bill/ }).waitFor();
+  await ctx.close();
+});
+
+test("admin onboards a food joint by choosing an existing account, and a duplicate name is refused", async () => {
+  const { ctx, page } = await newPage();
+  await login(page, "admin@demo.fodee");
+  const name = `E2E Kitchen ${Date.now()}`;
+  for (let i = 0; i < 2; i++) {
+    await page.goto(BASE + "/admin/restaurants");
+    await page.getByRole("button", { name: "+ Onboard food joint" }).click();
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByLabel("Contact email").fill("e2e@example.com");
+    await page.getByLabel(/Find the owner/).fill("customer");
+    await page.getByLabel("Owner account").selectOption({ index: 1 });
+    await page.getByLabel("Street address").fill("1 Test Street");
+    await page.getByRole("button", { name: "Save" }).click();
+    if (i === 0) await page.getByText("Restaurant saved").waitFor();
+    else { await page.getByText(/already exists|already/i).first().waitFor(); }
+  }
+  await ctx.close();
+});

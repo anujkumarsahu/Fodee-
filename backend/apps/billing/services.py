@@ -3,6 +3,7 @@ from django.utils import timezone
 
 from apps.discounts.services import calculate_discounts
 from apps.menus.models import MenuItem
+from apps.system.models import AuditLog
 from common.exceptions import DomainError
 from common.money import ZERO, percent_of, q
 
@@ -58,7 +59,10 @@ def price_bill(bill: Bill, customer, when=None) -> Bill:
 
     Paid and cancelled bills are never repriced: history is not recalculated with today's rules.
     """
-    bill = Bill.objects.select_for_update().select_related("branch__city").get(pk=bill.pk)
+    bill = Bill.objects.select_for_update(of=("self",)).select_related("branch__city").get(pk=bill.pk)
+    bill.expire_if_needed()
+    if bill.status == Bill.Status.EXPIRED:
+        raise DomainError("This bill has expired. Ask the restaurant to reissue it.", "bill_expired")
     if bill.status in (Bill.Status.PAID, Bill.Status.CANCELLED):
         raise DomainError("This bill can no longer be repriced.", "bill_closed")
     if bill.customer_id and customer and bill.customer_id != customer.id:
@@ -86,15 +90,38 @@ def price_bill(bill: Bill, customer, when=None) -> Bill:
     return bill
 
 
-def cancel_bill(bill: Bill):
+def cancel_bill(bill: Bill, by=None, reason=""):
     if bill.status == Bill.Status.PAID:
         raise DomainError("A paid bill cannot be cancelled; request a refund instead.", "bill_paid")
+    if bill.payments.filter(status__in=["initiated", "pending"]).exists():
+        raise DomainError("A payment is in progress for this bill.", "payment_in_progress")
     bill.status = Bill.Status.CANCELLED
-    bill.save(update_fields=["status", "updated_at"])
+    bill.void_reason = (reason or "")[:255]
+    bill.voided_by = by
+    bill.save(update_fields=["status", "void_reason", "voided_by", "updated_at"])
+    AuditLog.record(by, "bill.voided", bill, {"reason": bill.void_reason})
     return bill
 
 
-def recent_identical_bill(user, branch, items, table=None, within_seconds=30):
+def reissue_bill(bill: Bill, by=None):
+    """New secure link and fresh expiry for an unpaid bill. The old link stops working immediately."""
+    from django.utils import timezone
+
+    from .models import default_expiry, new_public_token
+    if bill.status in (Bill.Status.PAID, Bill.Status.CANCELLED):
+        raise DomainError("Only unpaid bills can be reissued.", "bill_closed")
+    if bill.payments.filter(status__in=["initiated", "pending"]).exists():
+        raise DomainError("A payment is in progress for this bill.", "payment_in_progress")
+    bill.public_token = new_public_token()
+    bill.expires_at = default_expiry()
+    if bill.status == Bill.Status.EXPIRED:
+        bill.status = Bill.Status.PRICED if bill.priced_at else Bill.Status.OPEN
+    bill.save(update_fields=["public_token", "expires_at", "status", "updated_at"])
+    AuditLog.record(by, "bill.reissued", bill, {"at": timezone.now().isoformat()})
+    return bill
+
+
+def recent_identical_bill(user, branch, items, table=None, within_seconds=5):
     """The open bill this user created in the last seconds with exactly the same menu items, if any (duplicate-click guard)."""
     from datetime import timedelta
 

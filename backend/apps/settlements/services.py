@@ -103,11 +103,9 @@ def create_batch(restaurant, actor=None) -> SettlementBatch:
     if len(currencies) > 1:
         raise DomainError("Cannot mix currencies in one settlement batch.", "mixed_currency")
     total = q(sum((d.restaurant_payable for d in details), ZERO))
-    if total <= ZERO:
-        raise DomainError(
-            "Unbatched adjustments do not produce a positive payout; carry them forward until offset by earnings.",
-            "non_positive_settlement",
-        )
+    if total <= 0:
+        # Refund adjustments exceed new sales. Leave the lines unbatched so they carry forward into a later payout.
+        raise DomainError("The payout for this restaurant is not positive; adjustments carry forward to the next batch.", "non_positive_payout")
     batch = SettlementBatch.objects.create(
         restaurant=restaurant, currency=currencies.pop(), total_payable=total, status=SettlementBatch.Status.PENDING
     )

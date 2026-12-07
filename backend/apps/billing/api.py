@@ -1,5 +1,5 @@
 from rest_framework import serializers, status, viewsets
-from rest_framework.decorators import action
+from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -11,7 +11,7 @@ from common.permissions import manageable_restaurant_ids
 from common.scoping import assert_can_manage_branch, is_restaurant_side
 
 from .models import Bill, BillDiscount, BillItem
-from .services import cancel_bill, create_bill, price_bill, recent_identical_bill
+from .services import cancel_bill, create_bill, price_bill, recent_identical_bill, reissue_bill
 
 
 class BillItemSerializer(serializers.ModelSerializer):
@@ -31,11 +31,16 @@ class BillSerializer(serializers.ModelSerializer):
     discounts = BillDiscountSerializer(many=True, read_only=True)
     restaurant_name = serializers.CharField(source="branch.restaurant.name", read_only=True)
     branch_name = serializers.CharField(source="branch.name", read_only=True)
+    lifecycle = serializers.CharField(read_only=True)
+    share_path = serializers.SerializerMethodField()
+
+    def get_share_path(self, obj):
+        return f"/pay/{obj.public_token}"
 
     class Meta:
         model = Bill
         fields = [
-            "id", "bill_number", "branch", "branch_name", "restaurant_name", "table", "status", "currency",
+            "lifecycle", "share_path", "expires_at", "void_reason", "id", "bill_number", "branch", "branch_name", "restaurant_name", "table", "status", "currency",
             "subtotal", "discount_total", "discounted_subtotal", "tax_rate_percent", "tax_total",
             "total_payable", "items", "discounts", "priced_at", "paid_at", "created_at",
         ]
@@ -91,7 +96,14 @@ class BillViewSet(viewsets.ReadOnlyModelViewSet):
         bill = Bill.objects.filter(bill_number=(request.query_params.get("number") or "").strip().upper()).first()
         if not bill or bill.status in (Bill.Status.CANCELLED,) or (bill.customer_id and bill.customer_id != request.user.id):
             return Response({"error": {"code": "not_found", "message": "Bill not found."}}, status=404)
-        return Response(BillSerializer(bill).data)
+        return Response(BillSerializer(bill.expire_if_needed()).data)
+
+    @action(detail=True, methods=["post"])
+    def reissue(self, request, pk=None):
+        """Restaurant issues a fresh link (and expiry) for an unpaid bill; the old link stops working."""
+        if not is_restaurant_side(request.user):
+            raise DomainError("Only restaurant staff can reissue bills.", "forbidden")
+        return Response(BillSerializer(reissue_bill(self.get_object(), by=request.user)).data)
 
     @action(detail=True, methods=["post"])
     def price(self, request, pk=None):
@@ -107,4 +119,17 @@ class BillViewSet(viewsets.ReadOnlyModelViewSet):
     def cancel(self, request, pk=None):
         if not is_restaurant_side(request.user):
             raise DomainError("Only restaurant staff can cancel bills.", "forbidden")
-        return Response(BillSerializer(cancel_bill(self.get_object())).data)
+        reason = str(request.data.get("reason", "")).strip()
+        return Response(BillSerializer(cancel_bill(self.get_object(), by=request.user, reason=reason)).data)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def shared_bill(request, token):
+    """Customer opens the secure QR/link the restaurant shared. Unknown, revoked or voided links all look the same."""
+    if request.user.role != Role.CUSTOMER:
+        raise DomainError("Only customers can open a bill to pay.", "forbidden")
+    bill = Bill.objects.filter(public_token=token).first()
+    if not bill or bill.status == Bill.Status.CANCELLED or (bill.customer_id and bill.customer_id != request.user.id):
+        return Response({"error": {"code": "not_found", "message": "Bill not found."}}, status=404)
+    return Response(BillSerializer(bill.expire_if_needed()).data)

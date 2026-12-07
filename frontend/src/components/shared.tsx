@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Badge, Card, toast } from "@/components/ui";
@@ -5,16 +6,23 @@ import { days, discountLabel, money, timeRange, titleCase } from "@/lib/format";
 import type { Bill, Offer, Restaurant } from "@/types";
 
 /** Mutation that toasts the outcome and refreshes the listed queries. */
+class DoubleSubmit extends Error {}
+
 export function useAction<TVars, TRes = unknown>(fn: (v: TVars) => Promise<TRes>, opts: { success?: string; invalidate?: QueryKey[]; onSuccess?: (r: TRes) => void } = {}) {
   const qc = useQueryClient();
+  const busy = useRef(false); // synchronous guard: a double-click can never send the same action twice
   return useMutation({
-    mutationFn: fn,
+    mutationFn: async (v: TVars) => {
+      if (busy.current) throw new DoubleSubmit();
+      busy.current = true;
+      try { return await fn(v); } finally { busy.current = false; }
+    },
     onSuccess: (r) => {
       if (opts.success) toast.success(opts.success);
       opts.invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k }));
       opts.onSuccess?.(r);
     },
-    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Something went wrong."),
+    onError: (e: unknown) => e instanceof DoubleSubmit ? undefined : toast.error(e instanceof Error ? e.message : "Something went wrong."),
   });
 }
 

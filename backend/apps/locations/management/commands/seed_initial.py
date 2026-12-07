@@ -13,7 +13,7 @@ CITIES = [
          payment_provider=settings.FODEE_US_PAYMENT_PROVIDER),
     dict(slug="ranchi", name="Ranchi", state="Jharkhand", country_code="IN", country_name="India",
          currency_code="INR", timezone="Asia/Kolkata", language="en", tax_rate_percent=Decimal("5.00"),
-         payment_provider=settings.FODEE_IN_PAYMENT_PROVIDER, is_active=False),  # opened when the Ranchi expansion phase starts
+         payment_provider=settings.FODEE_IN_PAYMENT_PROVIDER, is_active=True),  # opened when the Ranchi expansion phase starts
 ]
 
 

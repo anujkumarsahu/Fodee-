@@ -7,9 +7,9 @@ import { formatDate, titleCase } from "@/lib/format";
 import { useAuth } from "@/store/auth";
 
 interface Msg { id: number; author_email: string; body: string; is_internal: boolean; created_at: string }
-interface Ticket { id: number; category: string; subject: string; status: string; messages: Msg[]; created_at: string }
-const CATS = ["complaint", "payment_dispute", "refund", "other"];
-const STATUSES = ["open", "in_progress", "resolved", "closed"];
+interface Ticket { id: number; number: string; category: string; subject: string; status: string; priority: string; due_at: string | null; sla_breached: boolean; resolution_code: string; messages: Msg[]; created_at: string }
+const CATS = ["complaint", "incorrect_bill", "discount_not_applied", "payment_dispute", "refund", "fraud", "privacy", "payout_delay", "commission", "other"];
+const STATUSES = ["open", "triage", "in_progress", "waiting_customer", "waiting_venue", "escalated", "resolved", "closed", "reopened"];
 const STAFF = ["super_admin", "admin", "support_staff"];
 
 /** Customers raise and follow tickets; support/admin staff triage the same list (internal notes are staff-only). */
@@ -30,8 +30,8 @@ export default function Support() {
         : !q.data!.length ? <EmptyState title="No requests" hint={staff ? "Nothing to triage." : "Create a request if you need help."} />
         : q.data!.map((t) => (
           <button key={t.id} className="card block w-full text-left hover:shadow-md" onClick={() => setOpen(t.id)}>
-            <div className="flex items-center justify-between gap-2"><p className="font-semibold">{t.subject}</p><Badge value={t.status} /></div>
-            <p className="text-sm text-muted">{titleCase(t.category)} · {formatDate(t.created_at)} · {t.messages.length} message{t.messages.length === 1 ? "" : "s"}</p>
+            <div className="flex items-center justify-between gap-2"><p className="font-semibold">{t.subject}</p><span className="flex items-center gap-1">{t.sla_breached && <Badge value="overdue" tone="danger" />}{staff && <Badge value={t.priority} />}<Badge value={t.status} /></span></div>
+            <p className="text-sm text-muted">{t.number} · {titleCase(t.category)} · {formatDate(t.created_at)} · {t.messages.length} message{t.messages.length === 1 ? "" : "s"}</p>
           </button>))}
       <NewTicket open={creating} onClose={() => setCreating(false)} />
       {current && <Thread ticket={current} staff={staff} onClose={() => setOpen(null)} />}
@@ -58,7 +58,7 @@ function Thread({ ticket, staff, onClose }: { ticket: Ticket; staff: boolean; on
   const [body, setBody] = useState("");
   const [internal, setInternal] = useState(false);
   const reply = useAction(() => api(`/support/tickets/${ticket.id}/reply/`, { method: "POST", body: { body, is_internal: internal } }), { invalidate: [["tickets"]], onSuccess: () => setBody("") });
-  const setStatus = useAction((status: string) => api(`/support/tickets/${ticket.id}/`, { method: "PATCH", body: { status } }), { success: "Status updated", invalidate: [["tickets"]] });
+  const setStatus = useAction((status: string) => api(`/support/tickets/${ticket.id}/`, { method: "PATCH", body: ["resolved", "closed"].includes(status) ? { status, resolution_code: (window.prompt("Resolution code (for example refund_issued, info_provided, no_issue_found)", ticket.resolution_code || "resolved") ?? "").trim() } : { status } }), { success: "Status updated", invalidate: [["tickets"]] });
   return (
     <Modal open title={ticket.subject} onClose={onClose}>
       <div className="space-y-3">

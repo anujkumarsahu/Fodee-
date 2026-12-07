@@ -6,6 +6,17 @@ from django.db import models
 from common.models import TimeStampedModel
 
 
+def new_public_token():
+    return secrets.token_urlsafe(24)
+
+
+def default_expiry():
+    from datetime import timedelta
+
+    from django.utils import timezone
+    return timezone.now() + timedelta(hours=settings.FODEE_BILL_TTL_HOURS)
+
+
 def new_bill_number():
     return "FD-" + secrets.token_hex(4).upper()
 
@@ -16,6 +27,7 @@ class Bill(TimeStampedModel):
         PRICED = "priced", "Priced for customer"
         PAID = "paid", "Paid"
         CANCELLED = "cancelled", "Cancelled"
+        EXPIRED = "expired", "Expired"
 
     bill_number = models.CharField(max_length=20, unique=True, default=new_bill_number)
     branch = models.ForeignKey("restaurants.RestaurantBranch", on_delete=models.PROTECT, related_name="bills")
@@ -33,9 +45,49 @@ class Bill(TimeStampedModel):
     pricing_snapshot = models.JSONField(default=dict, blank=True)
     priced_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    public_token = models.CharField(max_length=48, unique=True, default=new_public_token, editable=False)  # unguessable QR/link id
+    expires_at = models.DateTimeField(default=default_expiry)
+    void_reason = models.CharField(max_length=255, blank=True)
+    voided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def is_expired(self):
+        from django.utils import timezone
+        return self.status in (self.Status.OPEN, self.Status.PRICED) and timezone.now() >= self.expires_at
+
+    def expire_if_needed(self):
+        """Unpaid bills past their expiry become Expired (SRS: restaurant may reissue)."""
+        if self.is_expired and not self.payments.filter(status__in=["initiated", "pending", "successful", "partially_refunded", "refunded", "disputed"]).exists():
+            self.status = self.Status.EXPIRED
+            self.save(update_fields=["status", "updated_at"])
+        return self
+
+    @property
+    def lifecycle(self):
+        """The SRS bill lifecycle label, derived from bill and payment state."""
+        s = self.Status
+        if self.status == s.CANCELLED:
+            return "voided" if self.void_reason else "cancelled"
+        if self.status == s.EXPIRED or self.is_expired:
+            return "expired"
+        pays = list(self.payments.all())
+        latest = pays[0] if pays else None
+        if self.status == s.PAID:
+            if latest and latest.status == "disputed":
+                return "disputed"
+            if latest and latest.status == "refunded":
+                return "refunded"
+            if latest and latest.status == "partially_refunded":
+                return "partially_refunded"
+            return "paid"
+        if latest and latest.status in ("initiated", "pending"):
+            return "payment_pending"
+        if latest and latest.status == "failed":
+            return "payment_failed"
+        return "customer_review" if self.status == s.PRICED else "awaiting_customer"
 
     def __str__(self):
         return self.bill_number

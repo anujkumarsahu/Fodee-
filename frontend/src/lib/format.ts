@@ -3,7 +3,7 @@
 export function money(amount: string | number, currency = "USD"): string {
   const n = typeof amount === "string" ? Number(amount) : amount;
   if (Number.isNaN(n)) return String(amount);
-  return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency }).format(n);
+  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(n);
 }
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

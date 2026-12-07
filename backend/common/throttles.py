@@ -1,4 +1,19 @@
-from rest_framework.throttling import SimpleRateThrottle
+from django.core.cache import caches
+from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, UserRateThrottle
+
+
+class _LocalCounters:
+    @property
+    def cache(self):
+        return caches["throttle"]
+
+
+class BurstAnonThrottle(_LocalCounters, AnonRateThrottle):
+    """General anonymous request rate (per IP). Counters stay in memory, not the database."""
+
+
+class BurstUserThrottle(_LocalCounters, UserRateThrottle):
+    """General signed-in request rate (per user). Counters stay in memory, not the database."""
 
 
 class ActionScopedThrottle(SimpleRateThrottle):

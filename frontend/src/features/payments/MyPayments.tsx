@@ -23,7 +23,7 @@ export default function MyPayments() {
           { header: "Saved", cell: (p) => money(p.discount_total, p.currency) },
           { header: "Paid", cell: (p) => <b>{money(p.amount, p.currency)}</b> },
           { header: "Status", cell: (p) => <Badge value={p.status} /> },
-          { header: "", cell: (p) => p.status === "successful" ? <Button variant="outline" onClick={() => setReviewing(p.bill)}>Rate</Button> : null },
+          { header: "", cell: (p) => ["successful", "partially_refunded", "refunded", "disputed"].includes(p.status) ? <div className="flex gap-2"><Link to={`/receipt/${p.id}`} className="btn-outline">Receipt</Link>{p.status === "successful" && <Button variant="outline" onClick={() => setReviewing(p.bill)}>Rate</Button>}</div> : null },
         ]} />
       {reviewing !== null && <ReviewDialog open billId={reviewing} onClose={() => setReviewing(null)} />}
     </div>

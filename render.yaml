@@ -25,22 +25,6 @@ services:
         generateValue: true
       - key: MOCK_WEBHOOK_SECRET
         generateValue: true
-      - key: STRIPE_SECRET_KEY
-        sync: false
-      - key: STRIPE_WEBHOOK_SECRET
-        sync: false
-      - key: RAZORPAY_KEY_ID
-        sync: false
-      - key: RAZORPAY_KEY_SECRET
-        sync: false
-      - key: RAZORPAY_WEBHOOK_SECRET
-        sync: false
-      - key: FRONTEND_URL
-        sync: false
-      - key: FODEE_US_PAYMENT_PROVIDER
-        value: mock
-      - key: FODEE_IN_PAYMENT_PROVIDER
-        value: mock
       - key: DATABASE_URL          # paste the Neon connection string
         sync: false
       - key: ADMIN_EMAIL           # first Super Admin login
@@ -52,7 +36,7 @@ services:
       - key: FODEE_SERVE_MEDIA     # uploads live on Render's temporary disk (lost on restart); fine for demos
         value: "true"
       - key: FODEE_ENABLE_MOCK_SIMULATOR   # test gateway buttons; never use with real payments
-        value: "false"
+        value: "true"
       - key: SEED_DEMO             # "true" once to load demo restaurants, then set back to "false"
         value: "false"
       - key: FODEE_PAYOUT_MODE

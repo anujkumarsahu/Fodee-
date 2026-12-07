@@ -5,6 +5,15 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
+PROJECT_ROOT = BASE_DIR.parent
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
+
+if load_dotenv is not None:
+    load_dotenv(PROJECT_ROOT / ".env")
+
 
 def env(name, default=None):
     return os.environ.get(name, default)
@@ -86,9 +95,9 @@ def _database_from_env():
     if not url:
         return {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": env("POSTGRES_DB", "db_fodee"),
+            "NAME": env("POSTGRES_DB", "fodee"),
             "USER": env("POSTGRES_USER", "fodee"),
-            "PASSWORD": env("POSTGRES_PASSWORD", "12345"),
+            "PASSWORD": env("POSTGRES_PASSWORD", "fodee"),
             "HOST": env("POSTGRES_HOST", "localhost"),
             "PORT": env("POSTGRES_PORT", "5432"),
         }
@@ -104,6 +113,8 @@ def _database_from_env():
 
 
 DATABASES = {"default": _database_from_env()}
+DATABASES["default"].setdefault("CONN_MAX_AGE", int(env("DB_CONN_MAX_AGE", "60")) if "-pooler" not in (DATABASES["default"].get("HOST") or "") else 0)  # reuse connections; PgBouncer poolers manage their own
+DATABASES["default"].setdefault("CONN_HEALTH_CHECKS", True)
 
 AUTH_USER_MODEL = "system.User"
 AUTH_PASSWORD_VALIDATORS = [
@@ -130,6 +141,11 @@ USE_TZ = True
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+FODEE_BILL_TTL_HOURS = int(env("FODEE_BILL_TTL_HOURS", "12"))          # unpaid bill links expire (SRS section 7)
+FODEE_REFUND_APPROVAL_THRESHOLD = env("FODEE_REFUND_APPROVAL_THRESHOLD", "0")  # refunds at/above this need a second approver; 0 = off
+FODEE_REQUIRE_AGREEMENT = env("FODEE_REQUIRE_AGREEMENT", "false").lower() == "true"   # restaurants must accept the agreement before approval
+FODEE_AGREEMENT_VERSION = env("FODEE_AGREEMENT_VERSION", "2026-12-v1")
+FODEE_MARKETING_MONTHLY_LIMIT = int(env("FODEE_MARKETING_MONTHLY_LIMIT", "2"))        # free marketing: requests per restaurant per month
 FRONTEND_URL = env("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 PASSWORD_RESET_TIMEOUT = 60 * 60  # reset links work for 1 hour
 
@@ -139,6 +155,10 @@ if env("REDIS_URL", ""):
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": env("REDIS_URL")}}
 else:
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "fodee_cache"}}
+# Generic request-rate counters change on EVERY request, so keeping them in the database would make every call write a row
+# (and one busy account or proxy IP becomes a hot row). They live in memory per worker instead; with Redis they are shared.
+# Security-critical limits (login, register, password, payments) and the login lockout stay in the shared "default" cache.
+CACHES["throttle"] = CACHES["default"] if env("REDIS_URL", "") else {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "fodee-throttle"}
 
 # Permanent file storage: any S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3, Supabase Storage).
 # Without these variables files go to the server disk (temporary on free hosting).
@@ -167,8 +187,8 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 20,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_THROTTLE_CLASSES": (
-        "rest_framework.throttling.AnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
+        "common.throttles.BurstAnonThrottle",
+        "common.throttles.BurstUserThrottle",
         "common.throttles.ActionScopedThrottle",
     ),
     "DEFAULT_THROTTLE_RATES": {"anon": "120/min", "user": "600/min", "login": "10/min", "register": "10/hour", "payments": "30/min", "sensitive": "20/hour", "account": "10/hour"},
@@ -216,14 +236,17 @@ FODEE_ENABLE_API_DOCS = env_bool("FODEE_ENABLE_API_DOCS", True)
 FODEE_ENABLE_DJANGO_ADMIN = env_bool("FODEE_ENABLE_DJANGO_ADMIN", True)
 FODEE_SERVE_MEDIA = env_bool("FODEE_SERVE_MEDIA", False)
 
-# Payment providers are selected per city. Real provider credentials are optional until a city is configured to use one.
+# Payment provider selection is per city; "mock" is the safe local default.
 PAYMENT_WEBHOOK_SECRETS = {"mock": env("MOCK_WEBHOOK_SECRET", "mock-webhook-secret")}
+# Real providers are enabled only when their keys are present. Keys come from the environment, never from code or the browser.
 STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET", "")
+STRIPE_PAYMENT_METHOD_TYPES = [m.strip() for m in env("STRIPE_PAYMENT_METHOD_TYPES", "").split(",") if m.strip()]  # empty = Stripe dynamic methods
 RAZORPAY_KEY_ID = env("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = env("RAZORPAY_KEY_SECRET", "")
 RAZORPAY_WEBHOOK_SECRET = env("RAZORPAY_WEBHOOK_SECRET", "")
-STRIPE_PAYMENT_METHOD_TYPES = [v.strip() for v in env("STRIPE_PAYMENT_METHOD_TYPES", "").split(",") if v.strip()]
+# Which provider each seeded city starts with (cities keep it as data afterwards; admins can change it per city).
+FODEE_CRON_SECRET = env("FODEE_CRON_SECRET", "")  # lets a scheduler call /api/v1/payments/reconcile/ ; empty = endpoint disabled
 FODEE_US_PAYMENT_PROVIDER = env("FODEE_US_PAYMENT_PROVIDER", "mock")
 FODEE_IN_PAYMENT_PROVIDER = env("FODEE_IN_PAYMENT_PROVIDER", "mock")
 

@@ -19,7 +19,7 @@ ROLES = ["anon", "customer@", "student@", "owner1@", "owner2@", "finance@", "pen
 # (method, path regex) pairs an anonymous visitor may call.
 PUBLIC = [("get", r"^/api/v1/(health|ping|locations/cities|discounts/offers|restaurants|menu/(categories|items)|discounts/rules|reviews)/"),
           ("get", r"^/api/v1/restaurants/[^/]+/$"), ("get", r"^/api/v1/marketing/blog/"),
-          ("post", r"^/api/v1/auth/(token|register|token/refresh|logout|password/forgot|password/reset|email/verify)/$"), ("post", r"^/api/v1/payments/webhooks/[^/]+/$"),
+          ("post", r"^/api/v1/auth/(token|register|token/refresh|logout|password/forgot|password/reset|email/verify)/$"), ("post", r"^/api/v1/payments/webhooks/[^/]+/$"), ("post", r"^/api/v1/payments/reconcile/$"),
           ("get", r"^/api/(schema|docs)/$")]
 # Routes customers must never use for anything: staff/admin areas.
 STAFF_ONLY = [r"^/api/v1/admin/", r"^/api/v1/marketing/(campaigns|media)/", r"^/api/v1/settlements/service-charge-rules/"]

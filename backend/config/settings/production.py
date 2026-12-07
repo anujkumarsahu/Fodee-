@@ -2,7 +2,6 @@ from .base import *  # noqa
 from .base import env_bool  # noqa: F401
 
 DEBUG = False
-FODEE_ENABLE_MOCK_SIMULATOR = False
 
 if SECRET_KEY == "insecure-dev-key-change-me-0123456789abcdef":  # noqa
     raise RuntimeError("DJANGO_SECRET_KEY must be set in production")
@@ -24,3 +23,9 @@ FODEE_ENABLE_API_DOCS = env_bool("FODEE_ENABLE_API_DOCS", False)
 FODEE_ENABLE_DJANGO_ADMIN = env_bool("FODEE_ENABLE_DJANGO_ADMIN", False)
 SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+
+# Payment safety in production: the mock simulator can never be switched on from the environment,
+# and Stripe return URLs / emailed links must be HTTPS.
+FODEE_ENABLE_MOCK_SIMULATOR = False
+if not FRONTEND_URL.startswith("https://"):  # noqa: F405
+    raise RuntimeError("FRONTEND_URL must be an https:// URL in production")

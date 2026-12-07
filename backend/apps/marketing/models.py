@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils.text import slugify
 
 from common.models import TimeStampedModel
@@ -52,6 +53,10 @@ class MarketingCampaign(TimeStampedModel):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(Lower("title"), "restaurant", name="uniq_campaign_title_per_restaurant", condition=models.Q(restaurant__isnull=False)),
+            models.UniqueConstraint(Lower("title"), name="uniq_platform_campaign_title", condition=models.Q(restaurant__isnull=True)),
+        ]
 
 
 class BlogPost(TimeStampedModel):
@@ -72,6 +77,7 @@ class BlogPost(TimeStampedModel):
 
     class Meta:
         ordering = ["-published_at", "-created_at"]
+        constraints = [models.UniqueConstraint(Lower("title"), name="uniq_blog_title_ci")]
 
     def save(self, *args, **kwargs):
         if not self.slug:
@@ -81,3 +87,82 @@ class BlogPost(TimeStampedModel):
                 slug, n = f"{base}-{n}", n + 1
             self.slug = slug
         super().save(*args, **kwargs)
+
+
+class MarketingRequest(TimeStampedModel):
+    """A restaurant's request for one of the free marketing services, tracked from request to evidence (SRS section 12)."""
+
+    class Service(models.TextChoices):
+        LISTING = "listing", "App and website listing"
+        PHOTOGRAPHY = "photography", "Photography"
+        VIDEO = "video", "Short-form video"
+        SOCIAL = "social", "Social posting"
+        FLYER = "flyer", "Flyer circulation"
+        BLOG = "blog", "Food blogging / editorial"
+        OTHER = "other", "Other promotion"
+
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        ELIGIBILITY_REVIEW = "eligibility_review", "Eligibility review"
+        ACCEPTED = "accepted", "Accepted"
+        WAITLISTED = "waitlisted", "Waitlisted"
+        DECLINED = "declined", "Declined"
+        BRIEF_CONFIRMED = "brief_confirmed", "Brief confirmed"
+        SCHEDULED = "scheduled", "Scheduled"
+        IN_PRODUCTION = "in_production", "In production"
+        VENUE_REVIEW = "venue_review", "Venue review"
+        APPROVED = "approved", "Approved by venue"
+        PUBLISHED = "published", "Published / delivered"
+        EVIDENCE_ATTACHED = "evidence_attached", "Evidence attached"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    # allowed forward moves
+    FLOW = {
+        "requested": {"eligibility_review", "cancelled"},
+        "eligibility_review": {"accepted", "waitlisted", "declined"},
+        "waitlisted": {"accepted", "declined", "cancelled"},
+        "accepted": {"brief_confirmed", "cancelled"},
+        "brief_confirmed": {"scheduled", "cancelled"},
+        "scheduled": {"in_production", "cancelled"},
+        "in_production": {"venue_review"},
+        "venue_review": {"approved", "in_production"},
+        "approved": {"published"},
+        "published": {"evidence_attached"},
+        "evidence_attached": {"completed"},
+        "declined": set(), "completed": set(), "cancelled": set(),
+    }
+
+    restaurant = models.ForeignKey("restaurants.Restaurant", on_delete=models.CASCADE, related_name="marketing_requests")
+    service = models.CharField(max_length=14, choices=Service.choices)
+    objective = models.CharField(max_length=500)
+    target_audience = models.CharField(max_length=200, blank=True)
+    preferred_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.REQUESTED, db_index=True)
+    status_reason = models.CharField(max_length=255, blank=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    consent_release_at = models.DateTimeField(null=True, blank=True)  # photo/video release for people, venue access, music
+    venue_approved_at = models.DateTimeField(null=True, blank=True)
+    scheduled_for = models.DateTimeField(null=True, blank=True)
+    publication_url = models.URLField(max_length=500, blank=True)
+    evidence_url = models.URLField(max_length=500, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(
+            "restaurant", "service", Lower("objective"), name="one_active_request_per_objective",
+            condition=~models.Q(status__in=["completed", "cancelled", "declined"]))]
+
+
+class MarketingRequestEvent(models.Model):
+    request = models.ForeignKey(MarketingRequest, on_delete=models.CASCADE, related_name="events")
+    from_status = models.CharField(max_length=20)
+    to_status = models.CharField(max_length=20)
+    note = models.CharField(max_length=255, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]

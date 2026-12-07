@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useAction } from "@/components/shared";
 import { Badge, Button, Card, ErrorState, Loading } from "@/components/ui";
 import { api } from "@/lib/api";
+import { canContinue, continueCheckout } from "@/lib/checkout";
 import { money } from "@/lib/format";
 import type { Payment } from "@/types";
 
@@ -35,8 +36,8 @@ export default function PaymentSuccess() {
         {Number(p.discount_total) > 0 && <p className="text-success-ink">You saved {money(p.discount_total, p.currency)}</p>}
         <Badge value={p.status} />
         {!ok && p.status !== "failed" && <p className="text-sm text-muted">Your payment is confirmed only when the payment provider tells us it succeeded.</p>}
-        {!ok && p.provider === "stripe" && p.checkout_url && (
-          <Button className="w-full" onClick={() => window.location.assign(p.checkout_url)}>Continue to secure checkout</Button>
+        {canContinue(p) && (
+          <Button onClick={() => void continueCheckout(p, () => qc.invalidateQueries({ queryKey: ["payment", id] }))}>Continue to secure payment</Button>
         )}
         {DEV && p.provider === "mock" && p.status === "pending" && (
           <div className="rounded-xl border border-dashed border-line p-3 text-sm">

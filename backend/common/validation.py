@@ -10,20 +10,22 @@ class UniqueNameMixin:
 
     unique_name_scope: tuple = ()
     unique_name_label = "record"
+    unique_name_field = "name"  # e.g. "title" for campaigns and blog posts
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        if "name" in attrs and isinstance(attrs["name"], str):
-            attrs["name"] = " ".join(attrs["name"].split())
-        name = attrs.get("name", getattr(self.instance, "name", None))
+        field = self.unique_name_field
+        if field in attrs and isinstance(attrs[field], str):
+            attrs[field] = " ".join(attrs[field].split())
+        name = attrs.get(field, getattr(self.instance, field, None))
         if name:
             model = self.Meta.model
             scope = {f: attrs.get(f, getattr(self.instance, f, None)) for f in self.unique_name_scope}
-            qs = model.objects.filter(name__iexact=name, **scope)
+            qs = model.objects.filter(**{f"{field}__iexact": name}, **scope)
             if any(f.name == "is_deleted" for f in model._meta.get_fields()):
                 qs = qs.filter(is_deleted=False)
             if self.instance is not None:
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():
-                raise serializers.ValidationError({"name": f"A {self.unique_name_label} named “{name}” already exists here."})
+                raise serializers.ValidationError({field: f"A {self.unique_name_label} named “{name}” already exists here."})
         return attrs

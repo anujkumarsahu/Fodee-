@@ -31,6 +31,12 @@ class QRCodeSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         assert_can_manage_branch(self.context["request"].user, attrs["branch"])
+        if attrs.get("is_active", True):
+            clash = QRCode.objects.filter(branch=attrs["branch"], table=attrs.get("table"), is_active=True)
+            if self.instance is not None:
+                clash = clash.exclude(pk=self.instance.pk)
+            if clash.exists():
+                raise serializers.ValidationError("This table already has an active QR code. Deactivate it first.")
         t = attrs.get("table")
         if t and t.branch_id != attrs["branch"].id:
             raise serializers.ValidationError({"table": "Table belongs to a different branch."})
@@ -64,7 +70,8 @@ def scan(request):
     ).first()
     if not qr or not qr.branch.is_public:
         return Response({"error": {"code": "invalid_qr", "message": "This QR code is not valid."}}, status=404)
-    session = DiningSession.objects.create(qr_code=qr, customer=request.user)
+    session = DiningSession.objects.filter(qr_code=qr, customer=request.user, status=DiningSession.Status.ACTIVE).first() \
+        or DiningSession.objects.create(qr_code=qr, customer=request.user)  # scanning twice resumes the same session
     bills = Bill.objects.filter(branch=qr.branch, status__in=[Bill.Status.OPEN, Bill.Status.PRICED]).filter(
         Q(customer__isnull=True) | Q(customer=request.user)
     )

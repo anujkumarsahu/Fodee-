@@ -28,7 +28,7 @@ tests/         pytest (engine, payment flow, API/permissions)
 Request path: `api.py` (serializer + viewset) → `services.py` (business logic, transactions) → models. Keep logic out of serializers/views.
 
 ### Payment sequence
-`price_bill` (engine → snapshot) → `initiate_payment` (Idempotency-Key, one live payment per bill) → gateway → **signed webhook** `process_webhook` (idempotent by event id; amount/currency verified) → `record_payment_settlement` (fee frozen) → `create_batch` → payout status transitions. Refund requests also require an `Idempotency-Key`; each provider adapter must honor the stable provider key. Refund adjustments stay unbatched until they can be offset by a positive payout.
+`price_bill` (engine → snapshot) → `initiate_payment` (Idempotency-Key, one live payment per bill) → gateway → **signed webhook** `process_webhook` (idempotent by event id; amount/currency verified) → `record_payment_settlement` (fee frozen) → `create_batch` → payout status transitions.
 
 ### Auth
 Access JWT (15 min) returned in JSON and held in memory. Refresh token is an **HttpOnly SameSite=Lax cookie** scoped to `/api/v1/auth/`; web calls must send `X-Fodee-Client: web` (CSRF defence). Native clients send `X-Fodee-Client: native` and receive the refresh token in the body. Refresh rotates and blacklists.
